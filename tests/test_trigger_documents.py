@@ -25,7 +25,13 @@ TOKEN_REF = "00000000-0000-7000-8000-00000000c001"
 OTHER_TOKEN_REF = "00000000-0000-7000-8000-00000000c002"
 
 
-def document(*, callback: bool = False, source: str = "template", command: bool = False, **changes: Any) -> dict[str, Any]:
+def document(
+    *,
+    callback: bool = False,
+    source: str = "template",
+    command: bool = False,
+    **changes: Any,
+) -> dict[str, Any]:
     if command:
         pipeline = {
             "input_type": "s3_bucket_events",
@@ -812,7 +818,10 @@ def test_run_command_command_spec_rejects_path_source(
         ({"machine": "doudna"}, "run_command outputs run only on perlmutter"),
         ({"machine": None}, "run_command outputs run only on perlmutter"),
         ({"sfapi_account": None}, "require an SFAPI credential and an Account selection"),
-        ({"sfapi_username": None, "sfapi_account": None}, "require an SFAPI credential and an Account selection"),
+        (
+            {"sfapi_username": None, "sfapi_account": None},
+            "require an SFAPI credential and an Account selection",
+        ),
     ],
     ids=["wrong-machine", "no-machine", "no-account", "no-binding"],
 )

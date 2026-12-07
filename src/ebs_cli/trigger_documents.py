@@ -258,9 +258,7 @@ class TriggerDocument(DocumentModel):
         if self.sfapi_account is not None and self.sfapi_username is None:
             raise ValueError("sfapi_username is required when sfapi_account is set")
         outputs = self.pipeline.outputs
-        if outputs.mode == "callback" and (
-            self.sfapi_username is not None or self.machine is not None
-        ):
+        if outputs.mode == "callback" and (self.sfapi_username is not None or self.machine is not None):
             raise ValueError("callback documents cannot set machine or SFAPI credential fields")
         if outputs.mode == "run_command":
             # Core 422s any other machine value and requires the Account
@@ -269,9 +267,7 @@ class TriggerDocument(DocumentModel):
             if self.machine != "perlmutter":
                 raise ValueError("run_command outputs run only on perlmutter; set machine to 'perlmutter'")
             if self.sfapi_username is None or self.sfapi_account is None:
-                raise ValueError(
-                    "run_command outputs require an SFAPI credential and an Account selection"
-                )
+                raise ValueError("run_command outputs require an SFAPI credential and an Account selection")
         return self
 
 
