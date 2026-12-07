@@ -130,7 +130,7 @@ On the trigger's **Events & jobs** table, find the row with **Object** `incoming
 
 - **Waiting to be submitted** means no scheduler job exists yet; **Submitted** means the scheduler accepted one, not that it finished.
 - If no event arrives, check that the upload completed, the trigger is enabled and deployed, and the bucket, prefix, and suffix filters match exactly.
-- One caution about queue delays: the presigned URL was created when the event was processed, so a job that sits in the queue past the URL's expiry fails at the `curl` step with a recorded failure reason.
+- One caution about queue delays: the presigned URL is created when the job is submitted, so a job that sits in the queue past the URL's expiry fails at the `curl` step with a recorded failure reason. The deployed default gives the link 12 hours (`EBS_PRESIGN_TTL_SECONDS`, clamp 60s–24h).
 
 A completed job state does not prove the catalog's contents are valid — inspect the file next.
 

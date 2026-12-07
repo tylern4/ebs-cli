@@ -79,7 +79,7 @@ How to read it:
 - **`source: template`** stores this inline Jinja2 script in the trigger. Use `source: path` instead only to reference a script that already exists on the scheduler's filesystem; neither choice uploads a local file.
 - **Slurm resources are static** (one node, one task, four CPUs, ten minutes); an S3 event does not carry resource values, so size the allocation in the script. **`{{ event.account }}`** is filled from the selected Account, which is why `sfapi_username` and `sfapi_account` are required here.
 - **`{{ job.id }}`** is the EBS job record ID, not the scheduler job ID and not a field of the S3 event. It names each job's output directory: `$SCRATCH/starfinder/{{ job.id }}/`.
-- **`{{ s3.presigned_url }}`** becomes a short-lived presigned GET URL for the triggering object. Treat it as a secret while valid, and note that it is created when the event is processed — a job queued past the URL's expiry fails at the `curl` step.
+- **`{{ s3.presigned_url }}`** becomes a presigned GET URL for the triggering object. Treat it as a secret while valid, and note that it is created when the job is submitted — a job queued past the URL's expiry fails at the `curl` step. The deployed default gives the link 12 hours (`EBS_PRESIGN_TTL_SECONDS`, clamp 60s–24h).
 
 ## Apply the trigger
 
