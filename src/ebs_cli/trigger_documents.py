@@ -62,6 +62,44 @@ class StartJobOutputDocument(DocumentModel):
     job_spec: JobSpecDocument
 
 
+class CommandSpecDocument(DocumentModel):
+    """Template-only command body with an optional literal working directory.
+
+    Referenced paths are deliberately unsupported: the server must render
+    the body itself to remove user-authored scheduler directives before
+    submission. The optional ``chdir`` is literal — never template-rendered
+    or shell-expanded — and carries the same rejections the server applies:
+    single-line, no ``#``, nonblank, at most 1024 characters after trimming.
+    """
+
+    source: Literal["template"]
+    template: str = Field(max_length=MAX_DOCUMENT_BYTES)
+    chdir: str | None = None
+
+    @model_validator(mode="after")
+    def validate_spec(self) -> "CommandSpecDocument":
+        if not self.template.strip():
+            raise ValueError("template must be nonblank")
+        if self.chdir is None:
+            return self
+        if "\n" in self.chdir or "\r" in self.chdir:
+            raise ValueError("chdir must be a single line without newline or carriage return")
+        if "#" in self.chdir:
+            raise ValueError("chdir must not contain '#'")
+        trimmed = self.chdir.strip()
+        if not trimmed:
+            raise ValueError("chdir must not be empty or whitespace-only")
+        if len(trimmed) > 1024:
+            raise ValueError("chdir is too long: at most 1024 characters after trimming")
+        self.chdir = trimmed
+        return self
+
+
+class RunCommandOutputDocument(DocumentModel):
+    mode: Literal["run_command"]
+    command_spec: CommandSpecDocument
+
+
 class CallbackOutputDocument(DocumentModel):
     mode: Literal["callback"]
     url: str = Field(min_length=1, max_length=2048)
@@ -74,7 +112,7 @@ class CallbackOutputDocument(DocumentModel):
 
 
 PipelineOutputDocument = Annotated[
-    StartJobOutputDocument | CallbackOutputDocument,
+    StartJobOutputDocument | RunCommandOutputDocument | CallbackOutputDocument,
     Field(discriminator="mode"),
 ]
 
@@ -219,10 +257,21 @@ class TriggerDocument(DocumentModel):
     def validate_binding(self) -> "TriggerDocument":
         if self.sfapi_account is not None and self.sfapi_username is None:
             raise ValueError("sfapi_username is required when sfapi_account is set")
-        if self.pipeline.outputs.mode == "callback" and (
+        outputs = self.pipeline.outputs
+        if outputs.mode == "callback" and (
             self.sfapi_username is not None or self.machine is not None
         ):
             raise ValueError("callback documents cannot set machine or SFAPI credential fields")
+        if outputs.mode == "run_command":
+            # Core 422s any other machine value and requires the Account
+            # outright (the fixed directive header carries none), so the
+            # document is rejected before any API call.
+            if self.machine != "perlmutter":
+                raise ValueError("run_command outputs run only on perlmutter; set machine to 'perlmutter'")
+            if self.sfapi_username is None or self.sfapi_account is None:
+                raise ValueError(
+                    "run_command outputs require an SFAPI credential and an Account selection"
+                )
         return self
 
 
@@ -326,7 +375,7 @@ def parse_trigger_document(content: bytes, syntax: str) -> TriggerDocument:
                 location = location[:-1]
             path = ".".join(str(part) for part in location) or "document"
             message = (
-                "mode must be one of: start_job, callback"
+                "mode must be one of: start_job, run_command, callback"
                 if error["type"] == "union_tag_invalid"
                 else error["msg"]
             )

@@ -25,8 +25,20 @@ TOKEN_REF = "00000000-0000-7000-8000-00000000c001"
 OTHER_TOKEN_REF = "00000000-0000-7000-8000-00000000c002"
 
 
-def document(*, callback: bool = False, source: str = "template", **changes: Any) -> dict[str, Any]:
-    if callback:
+def document(*, callback: bool = False, source: str = "template", command: bool = False, **changes: Any) -> dict[str, Any]:
+    if command:
+        pipeline = {
+            "input_type": "s3_bucket_events",
+            "matchers": {"event_type": "s3.object.created", "s3_bucket": "example-bucket"},
+            "outputs": {
+                "mode": "run_command",
+                "command_spec": {
+                    "source": "template",
+                    "template": "#!/bin/bash\necho example\n",
+                },
+            },
+        }
+    elif callback:
         pipeline = {
             "input_type": "job_events",
             "matchers": {"job_states": ["COMPLETED"]},
@@ -52,6 +64,10 @@ def document(*, callback: bool = False, source: str = "template", **changes: Any
     }
     if not callback:
         body["machine"] = "perlmutter"
+    if command:
+        # A run_command output requires the credential and the Account.
+        body["sfapi_username"] = "alice"
+        body["sfapi_account"] = "alice"
     body.update(changes)
     return body
 
@@ -704,9 +720,133 @@ def test_invalid_output_mode_uses_fixed_message_without_authored_tag(
     result = runner.invoke(app, ["triggers", "create", "--file", str(path)])
 
     assert result.exit_code == 2
-    assert "pipeline.outputs: mode must be one of: start_job, callback" in result.stderr
+    assert "pipeline.outputs: mode must be one of: start_job, run_command, callback" in result.stderr
     assert invalid_mode not in result.stdout + result.stderr
     assert document_api.calls == []
+
+
+def _run_command_body(**changes: Any) -> dict[str, Any]:
+    return document(command=True, **changes)
+
+
+def test_run_command_document_creates_with_binding_and_omits_absent_chdir(
+    runner: CliRunner, document_api: DocumentAPI, tmp_path: Path
+) -> None:
+    path = write_document(tmp_path / "command.yaml", _run_command_body())
+
+    result = runner.invoke(app, ["triggers", "create", "--file", str(path)])
+
+    assert result.exit_code == 0, result.output
+    (_, payload) = document_api.calls[-1]
+    assert payload["machine"] == "perlmutter"
+    assert payload["pipeline"]["outputs"] == {
+        "mode": "run_command",
+        "command_spec": {"source": "template", "template": "#!/bin/bash\necho example\n"},
+    }
+    # Absent chdir is omitted outright (never an empty string), and the
+    # binding resolves exactly as a start_job document's does.
+    assert "chdir" not in payload["pipeline"]["outputs"]["command_spec"]
+    assert payload["sfapi_token_ref"] == TOKEN_REF
+    assert payload["sfapi_account"] == "alice"
+
+
+def test_run_command_chdir_is_trimmed_and_rides_the_payload(
+    runner: CliRunner, document_api: DocumentAPI, tmp_path: Path
+) -> None:
+    body = _run_command_body()
+    body["pipeline"]["outputs"]["command_spec"]["chdir"] = "  /pscratch/sd/a/alice/results\t "
+    path = write_document(tmp_path / "command-chdir.yaml", body)
+
+    result = runner.invoke(app, ["triggers", "create", "--file", str(path)])
+
+    assert result.exit_code == 0, result.output
+    (_, payload) = document_api.calls[-1]
+    assert payload["pipeline"]["outputs"]["command_spec"]["chdir"] == "/pscratch/sd/a/alice/results"
+
+
+@pytest.mark.parametrize(
+    "chdir",
+    [
+        "/pscratch/sd/a/alice\n#SBATCH --chdir=/tmp",
+        "/pscratch/sd/a/alice\r#SBATCH --chdir=/tmp",
+        "/pscratch/sd/a/alice#SBATCH --chdir=/tmp",
+        "   ",
+        "x" * 1025,
+    ],
+    ids=["newline", "carriage-return", "hash", "whitespace-only", "too-long"],
+)
+def test_run_command_rejects_invalid_chdir_before_any_api_call(
+    runner: CliRunner, document_api: DocumentAPI, tmp_path: Path, chdir: str
+) -> None:
+    body = _run_command_body()
+    body["pipeline"]["outputs"]["command_spec"]["chdir"] = chdir
+    path = write_document(tmp_path / "command-bad-chdir.yaml", body)
+
+    result = runner.invoke(app, ["triggers", "create", "--file", str(path)])
+
+    assert result.exit_code == 2
+    # The validator error surfaces at the command_spec level (pydantic
+    # model validators do not extend the path to the field), and the
+    # message names chdir itself.
+    assert "pipeline.outputs.run_command.command_spec" in result.stderr
+    assert "chdir" in result.stderr
+    assert document_api.calls == []
+
+
+def test_run_command_command_spec_rejects_path_source(
+    runner: CliRunner, document_api: DocumentAPI, tmp_path: Path
+) -> None:
+    body = _run_command_body()
+    body["pipeline"]["outputs"]["command_spec"] = {"source": "path", "path": "/scheduler/jobs/run.sh"}
+    path = write_document(tmp_path / "command-path.yaml", body)
+
+    result = runner.invoke(app, ["triggers", "create", "--file", str(path)])
+
+    assert result.exit_code == 2
+    assert document_api.calls == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"machine": "doudna"}, "run_command outputs run only on perlmutter"),
+        ({"machine": None}, "run_command outputs run only on perlmutter"),
+        ({"sfapi_account": None}, "require an SFAPI credential and an Account selection"),
+        ({"sfapi_username": None, "sfapi_account": None}, "require an SFAPI credential and an Account selection"),
+    ],
+    ids=["wrong-machine", "no-machine", "no-account", "no-binding"],
+)
+def test_run_command_binding_rules_reject_before_any_api_call(
+    runner: CliRunner,
+    document_api: DocumentAPI,
+    tmp_path: Path,
+    changes: dict[str, Any],
+    message: str,
+) -> None:
+    path = write_document(tmp_path / "command-binding.yaml", _run_command_body(**changes))
+
+    result = runner.invoke(app, ["triggers", "create", "--file", str(path)])
+
+    assert result.exit_code == 2
+    assert message in result.stderr
+    assert document_api.calls == []
+
+
+def test_run_command_export_round_trips_to_an_identical_document(
+    runner: CliRunner, document_api: DocumentAPI, tmp_path: Path
+) -> None:
+    body = _run_command_body()
+    body["pipeline"]["outputs"]["command_spec"]["chdir"] = "/pscratch/sd/a/alice/results"
+    set_export(document_api, body, sfapi_token_ref=TOKEN_REF, sfapi_account="alice")
+
+    result = runner.invoke(app, ["triggers", "export", "data-ready"])
+
+    assert result.exit_code == 0, result.output
+    exported = yaml.safe_load(result.output)
+    assert exported["pipeline"]["outputs"] == body["pipeline"]["outputs"]
+    assert exported["machine"] == "perlmutter"
+    assert exported["sfapi_username"] == "alice"
+    assert exported["sfapi_account"] == "alice"
 
 
 @pytest.mark.parametrize("derived", ["perlmutter", None])

@@ -70,6 +70,33 @@ pipeline:
 
 `source: path` names a **scheduler-hosted path** — the CLI never reads or uploads a local script.
 
+### Run a command
+
+`mode: run_command` runs a short command body on Perlmutter login nodes with fixed resources (4 CPUs, a 10-minute limit) — the scheduler settings are set by the service, and any scheduler directives in the body are removed before submission. The credential is required, with an explicit **Account**; `machine` must be `perlmutter`:
+
+```yaml
+name: scratch-command-example
+project: example-project
+version: v1
+enabled: true
+machine: perlmutter
+sfapi_username: example-user
+sfapi_account: example-account
+pipeline:
+  input_type: s3_bucket_events
+  matchers: s3://example-input-bucket/incoming/
+  outputs:
+    mode: run_command
+    command_spec:
+      source: template
+      template: |
+        #!/bin/bash
+        echo process {{ payload.s3.key }}
+      chdir: /pscratch/sd/e/example-user/results
+```
+
+`command_spec` is template-only (no scheduler-hosted path form). The optional `chdir` sets the working directory the command runs in: literal, single-line, no `#`, at most 1024 characters; omit it to run in the default submit directory.
+
 ### S3 matchers: glob or regex
 
 The simplest form is one full S3 URI, matched as a **glob**:
