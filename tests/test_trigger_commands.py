@@ -1,5 +1,6 @@
 import json
 
+import yaml
 from conftest import TRIGGER_ID, FakeAPI
 from rich.text import Text
 from typer.testing import CliRunner
@@ -43,6 +44,18 @@ def test_trigger_show_and_lifecycle_commands(runner: CliRunner, fake_api: FakeAP
         ("set_trigger_enabled", TRIGGER_ID, False),
     ]
     assert json.loads(enabled.stdout)["enabled"] is True
+
+
+def test_trigger_show_yaml_is_the_json_data_as_yaml(runner: CliRunner, fake_api: FakeAPI) -> None:
+    as_json = runner.invoke(app, ["triggers", "show", str(TRIGGER_ID), "--json"])
+    as_yaml = runner.invoke(app, ["triggers", "show", str(TRIGGER_ID), "--yaml"])
+    assert as_json.exit_code == as_yaml.exit_code == 0
+    assert yaml.safe_load(as_yaml.stdout) == json.loads(as_json.stdout)
+    assert "enabled:" in as_yaml.stdout
+
+    both = runner.invoke(app, ["triggers", "show", str(TRIGGER_ID), "--json", "--yaml"])
+    assert both.exit_code == 1
+    assert "--json or --yaml" in both.stderr
 
 
 def test_project_selection_is_required_before_client_creation(runner: CliRunner, monkeypatch) -> None:

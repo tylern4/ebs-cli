@@ -9,6 +9,7 @@ from typing import Annotated, Any, TypeVar
 from uuid import UUID
 
 import typer
+import yaml
 from rich.table import Table
 from rich.text import Text
 
@@ -79,6 +80,7 @@ app.add_typer(events_app, name="events")
 app.add_typer(s3_app, name="s3")
 
 JSONOption = Annotated[bool, typer.Option("--json", help="Write stable JSON to stdout.")]
+YamlOption = Annotated[bool, typer.Option("--yaml", help="Write the same data as YAML to stdout.")]
 DurationOption = Annotated[
     int,
     typer.Option(
@@ -671,14 +673,25 @@ def _show_trigger(trigger: Trigger, *, heading: str = "Trigger") -> None:
 @triggers_app.command("show")
 @guarded
 def triggers_show(
-    ctx: typer.Context, trigger_ref: TriggerRefArgument, json_output: JSONOption = False
+    ctx: typer.Context,
+    trigger_ref: TriggerRefArgument,
+    json_output: JSONOption = False,
+    yaml_output: YamlOption = False,
 ) -> None:
     """Show one trigger by ID or exact name."""
+    if json_output and yaml_output:
+        raise CLIError("Choose one output format: --json or --yaml.")
     with api_client(ctx) as client:
         trigger_id = resolve_trigger_reference(client, trigger_ref)
         trigger = client.get_trigger(trigger_id)
+    body = _trigger_json(trigger)
     if json_output:
-        print_json(_trigger_json(trigger))
+        print_json(body)
+    elif yaml_output:
+        typer.echo(
+            yaml.dump(body, allow_unicode=True, default_flow_style=False, sort_keys=False, width=100),
+            nl=False,
+        )
     else:
         _show_trigger(trigger)
 
