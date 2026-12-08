@@ -134,6 +134,7 @@ class EBSClient:
         json: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
         sensitive: bool = False,
+        authored: dict[str, Any] | None = None,
         project_scoped: bool = True,
         allow_empty: bool = False,
     ) -> Any:
@@ -171,6 +172,8 @@ class EBSClient:
 
         if sensitive:
             detail = "The server did not return details for this secrets-bearing request."
+        elif authored is not None:
+            detail = _scrub_authored(_response_detail(response), authored)
         else:
             detail = _response_detail(response)
         if response.status_code == 401:
@@ -251,14 +254,14 @@ class EBSClient:
         return _parse(Trigger, self._request("GET", f"/triggers/{trigger_id}"))
 
     def create_trigger(self, payload: dict[str, Any]) -> Trigger:
-        """Create one trigger; details are suppressed because errors may quote authored content."""
-        return _parse(Trigger, self._request("POST", "/triggers", json=payload, sensitive=True))
+        """Create one trigger without echoing authored values in error details."""
+        return _parse(Trigger, self._request("POST", "/triggers", json=payload, authored=payload))
 
     def update_trigger(self, trigger_id: UUID, payload: dict[str, Any]) -> Trigger:
         """Replace all mutable fields supplied by a declarative apply."""
         return _parse(
             Trigger,
-            self._request("PATCH", f"/triggers/{trigger_id}", json=payload, sensitive=True),
+            self._request("PATCH", f"/triggers/{trigger_id}", json=payload, authored=payload),
         )
 
     def list_sfapi_tokens(self) -> list[SfapiTokenMetadata]:
@@ -436,6 +439,27 @@ def _parse(model: Any, value: Any, *, secret_response: bool = False) -> Any:
             else "Server response did not match the expected EBS API format."
         )
         raise CLIError(message) from exc
+
+
+def _scrub_authored(detail: str, payload: dict[str, Any]) -> str:
+    """Replace authored strings in a server detail without hiding its reason."""
+    values: list[str] = []
+
+    def collect(value: Any) -> None:
+        if isinstance(value, str):
+            if len(value) >= 8:
+                values.append(value)
+        elif isinstance(value, dict):
+            for nested in value.values():
+                collect(nested)
+        elif isinstance(value, (list, tuple)):
+            for nested in value:
+                collect(nested)
+
+    collect(payload)
+    for value in sorted(set(values), key=len, reverse=True):
+        detail = detail.replace(value, "[from your request]")
+    return detail
 
 
 def _response_detail(response: httpx.Response) -> str:

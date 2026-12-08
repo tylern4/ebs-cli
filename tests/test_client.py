@@ -93,11 +93,57 @@ def test_trigger_write_error_never_echoes_complete_authored_document() -> None:
 
     with make_client(handler) as client:
         with pytest.raises(CLIError) as caught:
-            client.create_trigger({"name": marker})
+            client.create_trigger({"pipeline": {"matchers": {"documents": [marker]}}})
 
-    assert marker not in str(caught.value)
-    assert "ebs_echoed-token" not in str(caught.value)
-    assert "secrets-bearing" in str(caught.value)
+    message = str(caught.value)
+    assert marker not in message
+    assert "ebs_echoed-token" not in message
+    assert "validation failed for [from your request] with ebs_[redacted]" in message
+    assert "secrets-bearing" not in message
+
+
+def test_trigger_update_conflict_shows_reason_with_authored_name_scrubbed() -> None:
+    trigger_name = "nightly-starfinder"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(409, json={"detail": f"trigger name '{trigger_name}' already exists"})
+
+    with make_client(handler) as client:
+        with pytest.raises(CLIError) as caught:
+            client.update_trigger(TRIGGER_ID, {"name": trigger_name})
+
+    message = str(caught.value)
+    assert trigger_name not in message
+    assert "trigger name '[from your request]' already exists" in message
+    assert "secrets-bearing" not in message
+
+
+def test_trigger_write_error_shows_detail_without_authored_values_verbatim() -> None:
+    detail = "The selected Project cannot accept this trigger."
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(422, json={"detail": detail})
+
+    with make_client(handler) as client:
+        with pytest.raises(CLIError) as caught:
+            client.create_trigger({"name": "tiny"})
+
+    assert str(caught.value) == f"Request failed with HTTP 422. {detail}"
+
+
+def test_trigger_write_error_still_redacts_tokens_and_signed_urls() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"detail": f"failure ebs_echoed-token at {SIGNED_URL}"})
+
+    with make_client(handler) as client:
+        with pytest.raises(CLIError) as caught:
+            client.create_trigger({"name": "nightly-starfinder"})
+
+    message = str(caught.value)
+    assert "ebs_echoed-token" not in message
+    assert "signed-secret" not in message
+    assert "ebs_[redacted]" in message
+    assert "[signed URL redacted]" in message
 
 
 def test_event_request_uses_cursor_filters_and_typed_envelope() -> None:
