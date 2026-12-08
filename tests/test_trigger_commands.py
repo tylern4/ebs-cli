@@ -1,12 +1,14 @@
 import json
 import re
 
+import pytest
 import yaml
 from conftest import TRIGGER_ID, FakeAPI
 from rich.text import Text
 from typer.testing import CliRunner
 
 from ebs_cli.cli import app
+from ebs_cli.errors import CLIError
 
 
 def test_trigger_list_passes_bounds_and_filters(runner: CliRunner, fake_api: FakeAPI) -> None:
@@ -54,6 +56,29 @@ def test_trigger_show_and_lifecycle_commands(runner: CliRunner, fake_api: FakeAP
         ("set_trigger_enabled", TRIGGER_ID, False),
     ]
     assert json.loads(enabled.stdout)["enabled"] is True
+
+
+def test_trigger_stream_follows_and_prints_each_event_line(runner: CliRunner, fake_api: FakeAPI) -> None:
+    result = runner.invoke(app, ["triggers", "stream", str(TRIGGER_ID)])
+
+    assert result.exit_code == 0, result.output
+    assert fake_api.calls == [("stream_events", TRIGGER_ID)]
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    assert len(lines) == 2
+    assert all(json.loads(line)["trigger_id"] == str(TRIGGER_ID) for line in lines)
+
+
+def test_trigger_stream_error_is_reported_not_hung(
+    runner: CliRunner, fake_api: FakeAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_api.stream_error = CLIError(
+        "EBS server failed with HTTP 502. the trigger's pipeline has no live service"
+    )
+
+    result = runner.invoke(app, ["triggers", "stream", str(TRIGGER_ID)])
+
+    assert result.exit_code == 1
+    assert "502" in result.stderr
 
 
 def test_trigger_show_yaml_is_the_json_data_as_yaml(runner: CliRunner, fake_api: FakeAPI) -> None:

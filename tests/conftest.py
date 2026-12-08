@@ -1,3 +1,5 @@
+import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -69,6 +71,7 @@ def event_data(**changes: Any) -> dict[str, Any]:
 class FakeAPI:
     def __init__(self) -> None:
         self.calls: list[tuple[Any, ...]] = []
+        self.stream_error: Exception | None = None
         self.trigger = Trigger.model_validate(trigger_data())
         self.trigger_page = OffsetPage[Trigger](items=[self.trigger], total=1, limit=50, offset=0)
         self.event_page = CursorPage[Event](
@@ -116,6 +119,13 @@ class FakeAPI:
 
     def stream_url(self, trigger_id: UUID) -> str:
         return f"https://api.example.test/api/v1/triggers/{trigger_id}/stream"
+
+    def stream_events(self, trigger_id: UUID) -> Iterator[str]:
+        self.calls.append(("stream_events", trigger_id))
+        if self.stream_error is not None:
+            raise self.stream_error
+        yield json.dumps(event_data())
+        yield json.dumps(event_data(id=str(EVENT_ID)[:-1] + "0", status="matched"))
 
     def delete_trigger(self, trigger_id: UUID) -> None:
         self.calls.append(("delete_trigger", trigger_id))

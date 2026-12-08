@@ -118,6 +118,44 @@ def test_event_request_uses_cursor_filters_and_typed_envelope() -> None:
     assert page.items[0].job is not None
 
 
+def test_stream_events_sends_ndjson_accept_and_yields_lines() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == f"/api/v1/triggers/{TRIGGER_ID}/stream"
+        assert request.headers["Accept"] == "application/x-ndjson"
+        assert request.headers["Authorization"] == "Bearer ebs_transport-test-token"
+        assert request.headers["X-Group"] == "physics"
+        return httpx.Response(200, content=iter([b'{"a": 1}\n', b'{"a": 2}\n']))
+
+    with make_client(handler) as client:
+        lines = list(client.stream_events(TRIGGER_ID))
+
+    assert lines == ['{"a": 1}', '{"a": 2}']
+
+
+def test_stream_events_error_raises_with_detail_on_first_iteration() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(409, json={"detail": "no live service for this trigger"})
+
+    with make_client(handler) as client:
+        stream = client.stream_events(TRIGGER_ID)
+        with pytest.raises(CLIError) as raised:
+            next(stream)
+
+    assert "409" in str(raised.value)
+    assert "no live service" in str(raised.value)
+
+
+def test_stream_events_server_error_is_redacted() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, json={"detail": f"failed: {SIGNED_URL}"})
+
+    with make_client(handler) as client:
+        with pytest.raises(CLIError) as raised:
+            next(client.stream_events(TRIGGER_ID))
+
+    assert SIGNED_URL not in str(raised.value)
+
+
 def test_s3_requests_match_endpoint_bodies() -> None:
     requests: list[httpx.Request] = []
 

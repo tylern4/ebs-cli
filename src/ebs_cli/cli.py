@@ -704,6 +704,26 @@ def triggers_show(
             _show_trigger(trigger, stream_url=client.stream_url(trigger.id))
 
 
+@triggers_app.command("stream")
+@guarded
+def triggers_stream(ctx: typer.Context, trigger_ref: TriggerRefArgument) -> None:
+    """Follow one trigger's live event stream, printing events as they arrive.
+
+    Each event arrives as one JSON line (the server's NDJSON feed). The
+    command runs until the server closes the stream or you interrupt it;
+    a pipeline without a live service, or without the inspect output, is
+    reported as an error instead of waiting.
+    """
+    with api_client(ctx) as client:
+        trigger_id = resolve_trigger_reference(client, trigger_ref)
+        try:
+            for line in client.stream_events(trigger_id):
+                if line:
+                    typer.echo(line)
+        except KeyboardInterrupt:
+            return
+
+
 def _set_enabled(ctx: typer.Context, trigger_ref: str, enabled: bool, json_output: bool) -> None:
     with api_client(ctx) as client:
         trigger_id = resolve_trigger_reference(client, trigger_ref)

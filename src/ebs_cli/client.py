@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from types import TracebackType
 from typing import Any
 from urllib.parse import urlsplit
@@ -272,6 +272,66 @@ class EBSClient:
     def delete_trigger(self, trigger_id: UUID) -> None:
         """Delete one trigger. The server owns cascade behavior and authorization."""
         self._request("DELETE", f"/triggers/{trigger_id}", allow_empty=True)
+
+    def stream_events(self, trigger_id: UUID) -> Iterator[str]:
+        """Yield one trigger's live event stream as raw NDJSON lines.
+
+        A long-lived GET: waiting between events never times out, so the
+        iterator simply ends when the server closes the stream. Errors raise
+        on first iteration, not at call time.
+        """
+        try:
+            context = self._http.stream(
+                "GET",
+                f"{API_PREFIX}/triggers/{trigger_id}/stream",
+                timeout=httpx.Timeout(30.0, read=None),
+                headers={"Accept": "application/x-ndjson"},
+            )
+            response = context.__enter__()
+        except httpx.TimeoutException as exc:
+            raise CLIError("Request timed out. Check the server URL and retry.") from exc
+        except httpx.RequestError as exc:
+            raise CLIError(
+                "Could not reach the EBS server. Check the server URL and network connection."
+            ) from exc
+        if not response.is_success:
+            # Error bodies are small and immediate; a streaming response must
+            # be read explicitly before its detail can be inspected. If the
+            # server stalls here, Ctrl-C still applies.
+            try:
+                response.read()
+            except httpx.HTTPError:
+                context.__exit__(None, None, None)
+                raise CLIError(
+                    f"Request failed with HTTP {response.status_code}. "
+                    "The server returned no readable detail."
+                ) from None
+            detail = _response_detail(response)
+            if response.status_code == 401:
+                message = "Authentication failed. Run 'ebs auth login' or update EBS_TOKEN."
+            elif response.status_code == 403:
+                message = f"Access denied for the selected Project. {detail}"
+            elif response.status_code == 404:
+                message = f"Requested EBS resource was not found. {detail}"
+            elif response.status_code >= 500:
+                message = (
+                    f"EBS server failed with HTTP {response.status_code}. "
+                    f"Retry later or contact support. {detail}"
+                )
+            else:
+                message = f"Request failed with HTTP {response.status_code}. {detail}"
+            context.__exit__(None, None, None)
+            raise CLIError(redact_secrets(safe_text(message, limit=700)))
+        try:
+            yield from response.iter_lines()
+        except httpx.TimeoutException as exc:
+            raise CLIError("Request timed out. Check the server URL and retry.") from exc
+        except httpx.RequestError as exc:
+            raise CLIError(
+                "The event stream was interrupted. Check the server URL and network connection."
+            ) from exc
+        finally:
+            context.__exit__(None, None, None)
 
     def list_events(
         self,
