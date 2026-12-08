@@ -114,6 +114,9 @@ class FakeAPI:
         self.calls.append(("set_trigger_enabled", trigger_id, enabled))
         return self.trigger
 
+    def stream_url(self, trigger_id: UUID) -> str:
+        return f"https://api.example.test/api/v1/triggers/{trigger_id}/stream"
+
     def delete_trigger(self, trigger_id: UUID) -> None:
         self.calls.append(("delete_trigger", trigger_id))
         return None

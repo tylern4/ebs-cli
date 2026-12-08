@@ -63,6 +63,9 @@ class RecordingClient:
         self.calls.append(("get_trigger", trigger_id))
         return Trigger.model_validate(trigger_data())
 
+    def stream_url(self, trigger_id: Any) -> str:
+        return f"https://api.example.test/api/v1/triggers/{trigger_id}/stream"
+
 
 @pytest.fixture
 def recording_client(monkeypatch: pytest.MonkeyPatch) -> type[RecordingClient]:

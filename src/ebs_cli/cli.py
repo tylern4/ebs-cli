@@ -487,8 +487,10 @@ def triggers_list(
         print_json(page.model_dump(mode="json"))
         return
     table = Table(title="Triggers")
-    for column in ("ID", "Name", "Version", "Enabled", "Input", "Target", "Project"):
+    for column in ("ID", "Name", "Version", "Enabled", "Input", "Target", "Project", "Live event stream"):
         table.add_column(column)
+    # The stream URL is meant to be copied and followed: wrap it, never truncate.
+    table.columns[-1].overflow = "fold"
     for trigger in page.items:
         table.add_row(
             text(trigger.id),
@@ -498,6 +500,7 @@ def triggers_list(
             text(trigger.pipeline.get("input_type", "-")),
             text(trigger.machine or "-"),
             text(trigger.group_name or trigger.group_id),
+            text(client.stream_url(trigger.id)),
         )
     console.print(table)
     first = page.offset + 1 if page.items else 0
@@ -647,7 +650,7 @@ def _trigger_json(trigger: Trigger) -> dict[str, Any]:
     return trigger.model_dump(mode="json")
 
 
-def _show_trigger(trigger: Trigger, *, heading: str = "Trigger") -> None:
+def _show_trigger(trigger: Trigger, *, heading: str = "Trigger", stream_url: str | None = None) -> None:
     details = Table.grid(padding=(0, 2))
     details.add_column(style="bold")
     details.add_column()
@@ -663,6 +666,11 @@ def _show_trigger(trigger: Trigger, *, heading: str = "Trigger") -> None:
     )
     for label, value in rows:
         details.add_row(text(label), text(value))
+    if stream_url is not None:
+        # The URL is meant to be copied and followed: fold (wrap) it instead of
+        # letting the grid truncate it with an ellipsis.
+        details.columns[1].overflow = "fold"
+        details.add_row(text("Live event stream"), text(stream_url))
     if trigger.instance is not None:
         details.add_row(text("Instance"), text(trigger.instance.status))
         if trigger.instance.failure_reason:
@@ -684,26 +692,30 @@ def triggers_show(
     with api_client(ctx) as client:
         trigger_id = resolve_trigger_reference(client, trigger_ref)
         trigger = client.get_trigger(trigger_id)
-    body = _trigger_json(trigger)
-    if json_output:
-        print_json(body)
-    elif yaml_output:
-        typer.echo(
-            yaml.dump(body, allow_unicode=True, default_flow_style=False, sort_keys=False, width=100),
-            nl=False,
-        )
-    else:
-        _show_trigger(trigger)
+        body = _trigger_json(trigger)
+        if json_output:
+            print_json(body)
+        elif yaml_output:
+            typer.echo(
+                yaml.dump(body, allow_unicode=True, default_flow_style=False, sort_keys=False, width=100),
+                nl=False,
+            )
+        else:
+            _show_trigger(trigger, stream_url=client.stream_url(trigger.id))
 
 
 def _set_enabled(ctx: typer.Context, trigger_ref: str, enabled: bool, json_output: bool) -> None:
     with api_client(ctx) as client:
         trigger_id = resolve_trigger_reference(client, trigger_ref)
         trigger = client.set_trigger_enabled(trigger_id, enabled)
-    if json_output:
-        print_json(_trigger_json(trigger))
-    else:
-        _show_trigger(trigger, heading="Trigger enabled" if enabled else "Trigger disabled")
+        if json_output:
+            print_json(_trigger_json(trigger))
+        else:
+            _show_trigger(
+                trigger,
+                heading="Trigger enabled" if enabled else "Trigger disabled",
+                stream_url=client.stream_url(trigger.id),
+            )
 
 
 @triggers_app.command("enable")

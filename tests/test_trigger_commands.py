@@ -1,4 +1,5 @@
 import json
+import re
 
 import yaml
 from conftest import TRIGGER_ID, FakeAPI
@@ -17,6 +18,11 @@ def test_trigger_list_passes_bounds_and_filters(runner: CliRunner, fake_api: Fak
     assert fake_api.calls == [("list_triggers", {"limit": 7, "offset": 3, "enabled": False})]
     assert "data-ready" in result.stdout
     assert "Triggers" in result.stdout
+    assert "Live event stream" in result.stdout
+    # Rich folds long URLs across lines; assert wrap-tolerantly by keeping
+    # only printable ASCII (drops whitespace and table borders).
+    stream_flat = re.sub(r"[^!-~]", "", result.stdout)
+    assert f"https://api.example.test/api/v1/triggers/{TRIGGER_ID}/stream" in stream_flat
 
 
 def test_trigger_list_json_is_stable(runner: CliRunner, fake_api: FakeAPI) -> None:
@@ -38,6 +44,10 @@ def test_trigger_show_and_lifecycle_commands(runner: CliRunner, fake_api: FakeAP
 
     assert shown.exit_code == enabled.exit_code == disabled.exit_code == 0
     assert "Project" in shown.stdout
+    assert "Live event stream" in shown.stdout
+    # Rich folds long URLs across lines; assert wrap-tolerantly.
+    shown_flat = re.sub(r"[^!-~]", "", shown.stdout)
+    assert f"https://api.example.test/api/v1/triggers/{TRIGGER_ID}/stream" in shown_flat
     assert fake_api.calls == [
         ("get_trigger", TRIGGER_ID),
         ("set_trigger_enabled", TRIGGER_ID, True),

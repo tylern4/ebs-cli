@@ -284,6 +284,9 @@ class ResolverClient:
         self.calls.append(("get_trigger", trigger_id))
         return Trigger.model_validate(trigger_data())
 
+    def stream_url(self, trigger_id) -> str:
+        return f"https://api.example.test/api/v1/triggers/{trigger_id}/stream"
+
 
 def test_name_resolution_uses_the_saved_default_project(
     runner: CliRunner, monkeypatch: pytest.MonkeyPatch

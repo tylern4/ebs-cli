@@ -207,6 +207,14 @@ class EBSClient:
         )
         return list(page.items)
 
+    def stream_url(self, trigger_id: UUID) -> str:
+        """The trigger's live event stream URL (the BFF's proxied NDJSON feed).
+
+        Display-only metadata: derived from this client's server origin, never
+        part of an authored trigger document.
+        """
+        return f"{str(self._http.base_url).rstrip('/')}{API_PREFIX}/triggers/{trigger_id}/stream"
+
     def list_triggers(
         self,
         *,
