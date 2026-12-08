@@ -706,18 +706,34 @@ def triggers_show(
 
 @triggers_app.command("stream")
 @guarded
-def triggers_stream(ctx: typer.Context, trigger_ref: TriggerRefArgument) -> None:
+def triggers_stream(
+    ctx: typer.Context,
+    trigger_ref: TriggerRefArgument,
+    quiet: Annotated[
+        bool,
+        typer.Option("--quiet", help="Suppress the attach confirmation on standard error."),
+    ] = False,
+) -> None:
     """Follow one trigger's live event stream, printing events as they arrive.
 
-    Each event arrives as one JSON line (the server's NDJSON feed). The
-    command runs until the server closes the stream or you interrupt it;
-    a pipeline without a live service, or without the inspect output, is
-    reported as an error instead of waiting.
+    Each event arrives as one JSON line (the server's NDJSON feed). A
+    confirmation that the stream attached goes to standard error (silence
+    it with --quiet). The command runs until the server closes the stream
+    or you interrupt it; a pipeline without a live service, or without the
+    inspect output, is reported as an error instead of waiting.
     """
     with api_client(ctx) as client:
         trigger_id = resolve_trigger_reference(client, trigger_ref)
+
+        def announce_attach() -> None:
+            if not quiet:
+                typer.echo(
+                    "Live event stream attached — events print below as they match. Press Ctrl-C to stop.",
+                    err=True,
+                )
+
         try:
-            for line in client.stream_events(trigger_id):
+            for line in client.stream_events(trigger_id, on_attach=announce_attach):
                 if line:
                     typer.echo(line)
         except KeyboardInterrupt:

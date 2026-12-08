@@ -120,10 +120,12 @@ class FakeAPI:
     def stream_url(self, trigger_id: UUID) -> str:
         return f"https://api.example.test/api/v1/triggers/{trigger_id}/stream"
 
-    def stream_events(self, trigger_id: UUID) -> Iterator[str]:
+    def stream_events(self, trigger_id: UUID, *, on_attach: Any = None) -> Iterator[str]:
         self.calls.append(("stream_events", trigger_id))
         if self.stream_error is not None:
             raise self.stream_error
+        if on_attach is not None:
+            on_attach()
         yield json.dumps(event_data())
         yield json.dumps(event_data(id=str(EVENT_ID)[:-1] + "0", status="matched"))
 

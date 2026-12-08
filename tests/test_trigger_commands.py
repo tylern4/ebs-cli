@@ -66,6 +66,20 @@ def test_trigger_stream_follows_and_prints_each_event_line(runner: CliRunner, fa
     lines = [line for line in result.stdout.splitlines() if line.strip()]
     assert len(lines) == 2
     assert all(json.loads(line)["trigger_id"] == str(TRIGGER_ID) for line in lines)
+    # The attach confirmation goes to standard error only.
+    assert "attached" in result.stderr
+    for line in lines:
+        assert line not in result.stderr
+
+
+def test_trigger_stream_quiet_suppresses_the_attach_confirmation(
+    runner: CliRunner, fake_api: FakeAPI
+) -> None:
+    result = runner.invoke(app, ["triggers", "stream", str(TRIGGER_ID), "--quiet"])
+
+    assert result.exit_code == 0, result.output
+    assert "attached" not in result.stderr
+    assert len([line for line in result.stdout.splitlines() if line.strip()]) == 2
 
 
 def test_trigger_stream_error_is_reported_not_hung(

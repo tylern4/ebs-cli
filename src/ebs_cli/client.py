@@ -273,12 +273,16 @@ class EBSClient:
         """Delete one trigger. The server owns cascade behavior and authorization."""
         self._request("DELETE", f"/triggers/{trigger_id}", allow_empty=True)
 
-    def stream_events(self, trigger_id: UUID) -> Iterator[str]:
+    def stream_events(
+        self, trigger_id: UUID, *, on_attach: Callable[[], None] | None = None
+    ) -> Iterator[str]:
         """Yield one trigger's live event stream as raw NDJSON lines.
 
         A long-lived GET: waiting between events never times out, so the
-        iterator simply ends when the server closes the stream. Errors raise
-        on first iteration, not at call time.
+        iterator simply ends when the server closes the stream. ``on_attach``
+        runs once the server has accepted the stream (before the first line)
+        so callers can confirm the attach; errors raise on first iteration,
+        not at call time.
         """
         try:
             context = self._http.stream(
@@ -322,6 +326,8 @@ class EBSClient:
                 message = f"Request failed with HTTP {response.status_code}. {detail}"
             context.__exit__(None, None, None)
             raise CLIError(redact_secrets(safe_text(message, limit=700)))
+        if on_attach is not None:
+            on_attach()
         try:
             yield from response.iter_lines()
         except httpx.TimeoutException as exc:
