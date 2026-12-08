@@ -6,6 +6,7 @@ no live server or S3 endpoint is contacted.
 """
 
 import json
+from uuid import UUID
 
 import httpx
 import pytest
@@ -102,6 +103,14 @@ def trigger_page(*entries: tuple[str, str], total: int | None = None) -> OffsetP
     )
 
 
+def versioned_page(*entries: tuple[str, str, bool]) -> OffsetPage[Trigger]:
+    items = [
+        Trigger.model_validate(trigger_data(id=identifier, version=version, enabled=enabled))
+        for identifier, version, enabled in entries
+    ]
+    return OffsetPage(items=items, total=len(items), limit=NAME_LOOKUP_LIMIT, offset=0)
+
+
 # --- UUID references keep the direct flow with no extra list request ---------
 
 
@@ -127,7 +136,37 @@ def test_exact_name_resolves_through_one_bounded_listing_in_every_family(
     assert fake_api.calls == [lookup_call("data-ready"), downstream_call(family)]
 
 
-# --- Failed resolution: absent, ambiguous, case-sensitive, truncated ---------
+def test_name_resolves_to_the_enabled_version(runner: CliRunner, fake_api: FakeAPI) -> None:
+    fake_api.trigger_page = versioned_page(
+        (str(TRIGGER_ID), "v1", False),
+        (OTHER_ID, "v2", True),
+    )
+
+    result = runner.invoke(app, ["triggers", "show", "data-ready"])
+
+    assert result.exit_code == 0, result.output
+    assert fake_api.calls[:2] == [lookup_call("data-ready"), ("get_trigger", UUID(OTHER_ID))]
+
+
+# --- Failed resolution: absent, ambiguous, inactive, case-sensitive, truncated -
+
+
+def test_no_enabled_version_lists_saved_versions_and_requires_an_id(
+    runner: CliRunner, fake_api: FakeAPI
+) -> None:
+    fake_api.trigger_page = versioned_page(
+        (str(TRIGGER_ID), "v1", False),
+        (OTHER_ID, "v2", False),
+    )
+
+    result = runner.invoke(app, ["triggers", "show", "data-ready"])
+
+    assert result.exit_code == 2
+    assert result.stderr == (
+        "Error: No version of trigger 'data-ready' is enabled in the selected Project. "
+        "Saved versions: v1, v2. Use a trigger ID instead.\n"
+    )
+    assert fake_api.calls == [lookup_call("data-ready")]
 
 
 def test_absent_name_fails_with_guidance_and_no_downstream_request(

@@ -392,11 +392,11 @@ def resolve_trigger_reference(client: EBSClient, reference: str) -> UUID:
     A syntactically valid UUID is returned without any name lookup so the
     direct ``GET /triggers/{uuid}`` flow is unchanged. Any other nonempty
     reference is fetched with one bounded, name-filtered listing and matched
-    exactly and case-sensitively against the returned trigger names. A match
-    is accepted only when the whole candidate set fits in that bounded page,
-    so a duplicate beyond the page can never be silently ignored. Zero,
-    multiple, or truncated candidate sets fail closed without a request to
-    any other Project.
+    exactly and case-sensitively against the returned trigger names. The only
+    enabled version resolves the name. A match is accepted only when the whole
+    candidate set fits in that bounded page, so a version beyond the page can
+    never be silently ignored. Missing, inactive, unexpectedly multi-active,
+    or truncated candidate sets fail closed without a request to another Project.
     """
     try:
         return UUID(reference)
@@ -405,23 +405,34 @@ def resolve_trigger_reference(client: EBSClient, reference: str) -> UUID:
     name = validate_trigger_name(reference)
     page = client.list_triggers(name=name, limit=NAME_LOOKUP_LIMIT, offset=0)
     matches = [trigger for trigger in page.items if trigger.name == name]
-    if len(matches) > 1:
-        sample = ", ".join(str(trigger.id) for trigger in matches[:AMBIGUITY_SAMPLE_LIMIT])
-        extra = len(matches) - AMBIGUITY_SAMPLE_LIMIT
-        suffix = f" and {extra} more" if extra > 0 else ""
-        raise CLIError(
-            f"Trigger name '{name}' is ambiguous in the selected Project: "
-            f"{len(matches)} triggers share it ({sample}{suffix}). Use a trigger ID instead.",
-            exit_code=2,
-        )
     if page.total > len(page.items):
         raise CLIError(
             f"The name '{name}' resembles {page.total} triggers in the selected Project, "
             "more than one bounded page can inspect. Use a trigger ID instead.",
             exit_code=2,
         )
-    if len(matches) == 1:
-        return matches[0].id
+    enabled = [trigger for trigger in matches if trigger.enabled]
+    if len(enabled) > 1:
+        sample = ", ".join(str(trigger.id) for trigger in enabled[:AMBIGUITY_SAMPLE_LIMIT])
+        extra = len(enabled) - AMBIGUITY_SAMPLE_LIMIT
+        suffix = f" and {extra} more" if extra > 0 else ""
+        raise CLIError(
+            f"Trigger name '{name}' is ambiguous in the selected Project: "
+            f"{len(enabled)} enabled triggers share it ({sample}{suffix}). Use a trigger ID instead.",
+            exit_code=2,
+        )
+    if enabled:
+        return enabled[0].id
+    if matches:
+        versions = sorted({trigger.version or "(unversioned)" for trigger in matches})
+        sample = ", ".join(versions[:AMBIGUITY_SAMPLE_LIMIT])
+        extra = len(versions) - AMBIGUITY_SAMPLE_LIMIT
+        suffix = f" and {extra} more" if extra > 0 else ""
+        raise CLIError(
+            f"No version of trigger '{name}' is enabled in the selected Project. "
+            f"Saved versions: {sample}{suffix}. Use a trigger ID instead.",
+            exit_code=2,
+        )
     raise CLIError(
         f"No trigger named '{name}' exists in the selected Project. "
         f"Run 'ebs triggers list --name {name}' to see similar names.",

@@ -197,9 +197,11 @@ def test_create_accepts_each_extension_and_preserves_inline_template(
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == {
         "action": "created",
+        "enabled": True,
         "id": str(TRIGGER_ID),
         "name": "data-ready",
         "project": "physics",
+        "version": "v3",
     }
     method, payload = document_api.calls[-1]
     assert method == "create_trigger"
@@ -1120,13 +1122,18 @@ def test_result_uses_document_name_when_response_name_contains_terminal_controls
     stable = runner.invoke(app, ["triggers", "create", "--file", str(path), "--json"])
 
     assert human.exit_code == stable.exit_code == 0
-    assert human.stdout.strip() == f"created: trigger 'data-ready' in Project 'physics' (ID {TRIGGER_ID})."
+    assert human.stdout.strip() == (
+        f"created: trigger 'data-ready' version 'v3' in Project 'physics' "
+        f"(ID {TRIGGER_ID}); active version: yes."
+    )
     assert len(human.stdout.splitlines()) == 1
     assert json.loads(stable.stdout) == {
         "action": "created",
+        "enabled": True,
         "id": str(TRIGGER_ID),
         "name": "data-ready",
         "project": "physics",
+        "version": "v3",
     }
     for output in (human.stdout + human.stderr, stable.stdout + stable.stderr):
         assert "\x1b" not in output
@@ -1134,21 +1141,75 @@ def test_result_uses_document_name_when_response_name_contains_terminal_controls
         assert malicious_name not in output
 
 
-def test_apply_ambiguous_and_truncated_name_lookups_fail_closed(
+def test_apply_creates_a_new_version_when_other_versions_share_the_name(
+    runner: CliRunner, document_api: DocumentAPI, tmp_path: Path
+) -> None:
+    stored = {**document(), "sfapi_token_ref": None, "sfapi_account": None}
+    old = response_for({**stored, "version": "v2"})
+    current = response_for({**stored, "version": "v3", "enabled": False}, OTHER_ID)
+    document_api.lookup_page = OffsetPage(items=[old, current], total=2, limit=100, offset=0)
+    path = write_document(tmp_path / "trigger.json", document(version="v4"))
+
+    result = runner.invoke(app, ["triggers", "apply", "--file", str(path), "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert document_api.calls[-1][0] == "create_trigger"
+    assert document_api.calls[-1][1]["version"] == "v4"
+    assert not any(call[0] == "update_trigger" for call in document_api.calls)
+    output = json.loads(result.stdout)
+    assert output["action"] == "created"
+    assert output["version"] == "v4"
+    assert output["enabled"] is True
+
+
+def test_apply_updates_only_the_matching_name_and_version(
+    runner: CliRunner, document_api: DocumentAPI, tmp_path: Path
+) -> None:
+    stored = {**document(), "sfapi_token_ref": None, "sfapi_account": None}
+    other_version = response_for({**stored, "version": "v2"}, OTHER_ID)
+    same_version = response_for({**stored, "enabled": False})
+    document_api.lookup_page = OffsetPage(items=[other_version, same_version], total=2, limit=100, offset=0)
+    path = write_document(tmp_path / "trigger.json", document())
+
+    result = runner.invoke(app, ["triggers", "apply", "--file", str(path), "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["action"] == "updated"
+    assert document_api.calls[-1][0] == "update_trigger"
+    assert document_api.calls[-1][1] == TRIGGER_ID
+    assert not any(call[0] == "create_trigger" for call in document_api.calls)
+
+
+def test_apply_compares_noop_state_only_with_the_same_version(
+    runner: CliRunner, document_api: DocumentAPI, tmp_path: Path
+) -> None:
+    stored = {**document(), "sfapi_token_ref": None, "sfapi_account": None}
+    other_version = response_for({**stored, "version": "v2"}, OTHER_ID)
+    same_version = response_for({**stored, "enabled": False})
+    document_api.lookup_page = OffsetPage(items=[other_version, same_version], total=2, limit=100, offset=0)
+    path = write_document(tmp_path / "trigger.json", document(enabled=False))
+
+    result = runner.invoke(app, ["triggers", "apply", "--file", str(path), "--json"])
+
+    assert result.exit_code == 0, result.output
+    output = json.loads(result.stdout)
+    assert output["action"] == "unchanged"
+    assert output["version"] == "v3"
+    assert output["enabled"] is False
+    assert not any(call[0] in {"create_trigger", "update_trigger"} for call in document_api.calls)
+
+
+def test_apply_truncated_name_lookup_fails_closed(
     runner: CliRunner, document_api: DocumentAPI, tmp_path: Path
 ) -> None:
     path = write_document(tmp_path / "trigger.json", document())
     first = response_for({**document(), "sfapi_token_ref": None, "sfapi_account": None})
-    second = response_for({**document(), "sfapi_token_ref": None, "sfapi_account": None}, OTHER_ID)
-    document_api.lookup_page = OffsetPage(items=[first, second], total=2, limit=100, offset=0)
-
-    ambiguous = runner.invoke(app, ["triggers", "apply", "--file", str(path)])
     document_api.lookup_page = OffsetPage(items=[first], total=101, limit=100, offset=0)
-    truncated = runner.invoke(app, ["triggers", "apply", "--file", str(path)])
 
-    assert ambiguous.exit_code == truncated.exit_code == 2
-    assert "ambiguous" in ambiguous.stderr
-    assert "bounded" in truncated.stderr
+    result = runner.invoke(app, ["triggers", "apply", "--file", str(path)])
+
+    assert result.exit_code == 2
+    assert "bounded" in result.stderr
     assert not any(call[0] in {"create_trigger", "update_trigger"} for call in document_api.calls)
 
 

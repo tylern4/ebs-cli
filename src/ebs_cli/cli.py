@@ -541,19 +541,36 @@ def _document_binding(client: EBSClient, document: TriggerDocument) -> tuple[UUI
     return resolve_document_binding(document, credentials)
 
 
-def _write_result(action: str, trigger: Trigger, name: str, project: str, json_output: bool) -> None:
+def _write_result(
+    action: str, trigger: Trigger, name: str, version: str, project: str, json_output: bool
+) -> None:
     # The response name is untrusted display text; the already validated
     # authoring identity supplies bounded one-line human and stable JSON output.
     if json_output:
-        print_json({"action": action, "id": str(trigger.id), "name": name, "project": project})
+        print_json(
+            {
+                "action": action,
+                "enabled": trigger.enabled,
+                "id": str(trigger.id),
+                "name": name,
+                "project": project,
+                "version": version,
+            }
+        )
         return
+    active = "yes" if trigger.enabled else "no"
     if action == "unchanged":
         console.print(
-            f"Trigger '{name}' in Project '{project}' is already up to date (ID {trigger.id}).",
+            f"Trigger '{name}' version '{safe_text(version, limit=64)}' in Project '{project}' "
+            f"is already up to date (ID {trigger.id}); active version: {active}.",
             markup=False,
         )
     else:
-        console.print(f"{action}: trigger '{name}' in Project '{project}' (ID {trigger.id}).", markup=False)
+        console.print(
+            f"{action}: trigger '{name}' version '{safe_text(version, limit=64)}' "
+            f"in Project '{project}' (ID {trigger.id}); active version: {active}.",
+            markup=False,
+        )
 
 
 @triggers_app.command("create")
@@ -573,7 +590,7 @@ def triggers_create(
         _require_available_project(client, document.project)
         token_ref, account = _document_binding(client, document)
         trigger = client.create_trigger(create_payload(document, token_ref, account))
-    _write_result("created", trigger, document.name, document.project, json_output)
+    _write_result("created", trigger, document.name, document.version, document.project, json_output)
 
 
 @triggers_app.command("apply")
@@ -587,28 +604,24 @@ def triggers_apply(
     ] = None,
     json_output: JSONOption = False,
 ) -> None:
-    """Create, fully update, or no-op one exact Project/name identity."""
+    """Create, fully update, or no-op one exact Project/name/version identity."""
     document = read_trigger_document(file, format.value if format is not None else None)
     with _document_client(ctx, document) as client:
         _require_available_project(client, document.project)
         matches = exact_name_candidates(client, document.name)
-        if len(matches) > 1:
-            raise CLIError(
-                "The trigger name is ambiguous in the document Project. Apply requires exactly one match.",
-                exit_code=2,
-            )
+        existing = next((match for match in matches if match.version == document.version), None)
         token_ref, account = _document_binding(client, document)
         desired = desired_state(document, token_ref, account)
-        if matches and current_state(matches[0]) == desired:
-            trigger = matches[0]
+        if existing is not None and current_state(existing) == desired:
+            trigger = existing
             action = "unchanged"
-        elif matches:
-            trigger = client.update_trigger(matches[0].id, desired)
+        elif existing is not None:
+            trigger = client.update_trigger(existing.id, desired)
             action = "updated"
         else:
             trigger = client.create_trigger(create_payload(document, token_ref, account))
             action = "created"
-    _write_result(action, trigger, document.name, document.project, json_output)
+    _write_result(action, trigger, document.name, document.version, document.project, json_output)
 
 
 @triggers_app.command("export")
